@@ -1,0 +1,14 @@
+{
+  "name": "@vossbrands/cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local workflow orchestration for reviewed Voss source projects",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}
