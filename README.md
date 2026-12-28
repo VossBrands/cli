@@ -91,6 +91,28 @@ certification. Child code runs with normal OS privileges, so the local-file
 argument alone does not prevent a hostile modified auditor from making requests
 or accessing other files.
 
+#### Optional CI severity gate
+
+Use a reviewed Site Audit revision that supports `--fail-on` (the integrated
+behavior was verified against [Site Audit revision 968727d](https://github.com/VossBrands/site-audit/tree/968727d7de43f4acedaca801d820049f1fa2aba1)).
+Choose an inclusive minimum severity: `info`, `low`, `medium`, or `high`.
+
+```sh
+node src/cli.mjs audit --project '/path/to/new-project' --auditor '/path/to/reviewed/site-audit' --trust-local-code --format json --fail-on medium
+```
+
+The flag is passed only to the selected local auditor. A completed report
+returns exit 1 when at least one `fail` observation is at or above the
+threshold; the same complete JSON or Markdown report is written to stdout.
+Passed, not-applicable and unverified observations do not trigger this gate.
+An inconsistent report/gate outcome, unsupported companion revision, or
+other operational failure returns exit 1 with a diagnostic and no report.
+The gate checks the bounded JSON report or the version-1 Markdown report
+structure against the child's exit status. It does not verify the auditor's
+source, the factual accuracy of findings, production readiness, or safety.
+Without `--fail-on`, exit 0 still means successful report generation even
+when findings fail. Review reports locally before saving or sharing them.
+
 ### 4. Validate a Skill catalog
 
 Review the Agent Skills checkout before running:
@@ -133,8 +155,8 @@ sandbox when stronger isolation is needed.
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Command completed (including help/version); audit may still contain failed or unverified findings. |
-| 1 | Operational failure, including unsuccessful init (invalid template/destination), failed child process, failed checks, or invalid report output. |
+| 0 | Command completed (including help/version); any requested audit gate was not triggered. Findings may still fail below the threshold or be unverified. |
+| 1 | Selected audit gate triggered (a complete report on stdout), or operational failure (diagnostic and no report), including unsuccessful init, failed child process, or invalid report output. |
 | 2 | Invalid CLI arguments, missing execution trust flag, or rejected local checkout/input for an execution workflow. |
 
 Inspect command output and report findings; do not use exit 0 as a production

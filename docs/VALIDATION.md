@@ -105,3 +105,13 @@ candidate revision.
 ## Additional native Windows verification
 
 Node v26.13.1: 28 of 33 tests passed, with five explicit skips because this host denied creation of symbolic-link fixtures. Linux exercised all 33 tests, including link guards. The complete native Windows workflow also succeeded against the same three public companion commit IDs: initialization in a new path containing spaces and an ampersand, build and tests, local JSON and Markdown audit (25 observations, 8 pass, 0 fail, 4 not applicable, 13 unverified), and catalog validation. Companion checkouts remained unchanged. No external network calls, package installs, or production deployment took place; the generated project tests used loopback HTTP.
+
+
+## Optional severity-gate integration candidate
+
+On the isolated Linux candidate based on Voss CLI `524326beb66c3b7bf09cd64f1e2a1dfa596ef8f7`, Node.js 24.24.0:
+
+- Baseline suite: 33/33 passed; the previous wrapper rejected `--fail-on` with exit 2.
+- Candidate suite: 39/39 passed, including six new grouped regression tests for strict options, exact local arguments, four thresholds, both output formats, invalid or incomplete reports, inconsistent exit status, blank Markdown fields, canonical escaped identifiers, missing trust, bounded output/deadline and POSIX signal termination.
+- Verified against the public Site Audit source at `968727d7de43f4acedaca801d820049f1fa2aba1`: 20 direct-vs-wrapper comparisons of the two included synthetic HTML fixtures, both formats and five gate modes (default plus four thresholds). Every exit status and stdout byte matched; no wrapper stderr was emitted for the completed audits. Site Audit checkout remained clean.
+- These were local-file audits of synthetic inputs only. No package installations, deployment, or real site audit occurred. Native Windows Node.js 26.13.1: 39 tests total, 33 passed, 0 failed and 6 skipped (five unavailable symlink fixtures and one POSIX-only signal fixture). macOS was not tested. Hosted CI evidence for the candidate is tracked in its pull request before integration. The earlier platform evidence above applies to the previous ungated version.

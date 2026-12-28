@@ -18,7 +18,7 @@ responsibility boundaries of the separate projects.
 | --- | --- | --- |
 | `init` | Reviewed Launch Kit v0.1.0 layout and new destination | Copy only fixed supported source files, generate safe sample configuration; no execution |
 | `check` | Reviewed project + explicit trust | Run build and Node tests as child processes in that project |
-| `audit` | Generated project and reviewed Site Audit + explicit trust, optional output format | Invoke audit in local-file mode for dist/index.html |
+| `audit` | Generated project and reviewed Site Audit + explicit trust, optional output format and severity threshold | Invoke audit in local-file mode for dist/index.html |
 | `skills` | Reviewed Agent Skills catalog + explicit trust | Invoke its local validator, not skill installation or activation |
 | `--help`, `--version` | No project needed | Print help or version |
 
@@ -32,7 +32,11 @@ responsibility boundaries of the separate projects.
 - Permit child script execution only with the explicit trust flag and fixed
   process executable/argument structure, without shell evaluation.
 - Pass the local HTML file to Site Audit rather than accepting a remote target. Check only the bounded report envelope, not full schema semantics or content sanitization. Trusted child reports may still contain sensitive or malicious data. Review outputs before sharing, rendering or downstream processing.
-- Preserve distinction between successful orchestration, operational failure,
+- When explicitly requested, pass the fixed severity threshold and preserve
+  a complete audit report if the gate returns exit 1. Verify the completed
+  version-1 report structure and threshold outcome against that exit status.
+  Do not run a second audit or swallow a child processing failure.
+- Preserve distinction between successful orchestration, completed gate failure, operational failure,
   and invalid arguments, denied trust or rejected execution-workflow inputs. Invalid initializer paths/templates can produce operational failure (exit 1).
 - Keep tests synthetic and local. CI runs Node's native test runner with
   read-only GitHub token permissions, official actions pinned to immutable
