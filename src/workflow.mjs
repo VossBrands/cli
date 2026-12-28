@@ -129,7 +129,7 @@ function boundedLimits(options) {
   };
 }
 
-function runNode(cwd, args, options) {
+function runNode(cwd, args, options, allowGateFailure = false) {
   const limits = boundedLimits(options);
   return new Promise((resolveRun) => {
     let child;
@@ -139,12 +139,12 @@ function runNode(cwd, args, options) {
     let cleanupTimer;
     let size = 0;
     const stdout = [];
-    function finish(reason, output = '') {
+    function finish(reason, output = '', code = null) {
       if (done) return;
       done = true;
       clearTimeout(timer);
       clearTimeout(cleanupTimer);
-      resolveRun({ reason, output });
+      resolveRun({ reason, output, code });
     }
     function stop(reason) {
       if (done || stopping) return;
@@ -188,10 +188,10 @@ function runNode(cwd, args, options) {
       child.once('close', (code, signal) => {
         if (done) return;
         if (stopping) return finish(stopping);
-        if (code !== 0 || signal) return finish('child exited unsuccessfully');
+        if (signal || (code !== 0 && !(allowGateFailure && code === 1))) return finish('child exited unsuccessfully');
         try {
           const output = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(stdout));
-          finish(null, output);
+          finish(null, output, code);
         } catch {
           finish('invalid child output');
         }
@@ -255,17 +255,83 @@ function validReport(output, format) {
   } catch { return false; }
 }
 
-export async function auditProject({ project, auditor, trust, format = 'markdown' } = {}, options = {}) {
+const GATE_SEVERITIES = ['high', 'medium', 'low', 'info'];
+
+// The opted-in gate must agree with the report: a child exit 1 with only an
+// envelope-shaped fragment is not a completed audit. Markdown v1 emitted by
+// the reviewed Site Audit renderer has deterministic structural lines. Keep
+// the default ungated envelope acceptance unchanged for older companions.
+function canonicalMarkdownIdentifier(value) {
+  if (typeof value !== 'string') return false;
+  const plain = value.replace(/\\_/g, '_');
+  // Normalize only the renderer's canonical underscore escape. Other
+  // Markdown escapes, raw underscores, and whitespace are not identifiers.
+  return /^[a-z0-9][a-z0-9_.-]{0,63}$/i.test(plain) && value === plain.replace(/_/g, '\\_');
+}
+
+function markdownGateFindings(output) {
+  const lines = output.split('\n');
+  if (lines.pop() !== '') return null;
+  let i = 0;
+  const exact = value => lines[i++] === value;
+  const field = label => {
+    const line = lines[i++];
+    return typeof line === 'string' && line.startsWith(label) ? line.slice(label.length) : null;
+  };
+  for (const line of ['# Voss Site Audit', '', 'Static evidence report · schema version 1', '',
+    '- Mode: file', '- Observed HTTP status: not available', '', '## Summary', '']) if (!exact(line)) return null;
+  const counts = {};
+  for (const [key, label] of [['total','Total findings'], ['pass','Passed observations'],
+    ['fail','Failed observations'], ['not_applicable','Not applicable'], ['unverified','Unverified']]) {
+    const value = field('- ' + label + ': ');
+    if (value === null || !/^(?:0|[1-9][0-9]{0,2})$/.test(value) || Number(value) > 256) return null;
+    counts[key] = Number(value);
+  }
+  if (!exact('') || !exact('## Findings') || !exact('')) return null;
+  const findings = [];
+  const actual = { pass: 0, fail: 0, not_applicable: 0, unverified: 0 };
+  if (counts.total === 0 && (!exact('No finding records were produced. This does not establish that the page is free of issues.') || !exact(''))) return null;
+  for (let n = 0; n < counts.total; n++) {
+    if (!canonicalMarkdownIdentifier(field('### ')) || !exact('') ||
+        !canonicalMarkdownIdentifier(field('- Category: '))) return null;
+    const status = field('- Status: '), severity = field('- Severity: ');
+    if (!Object.hasOwn(actual, status) || !GATE_SEVERITIES.includes(severity)) return null;
+    for (const label of ['- Observation: ', '- Evidence: ', '- Recommendation: ']) if (!field(label)?.trim()) return null;
+    if (!exact('')) return null;
+    actual[status]++;
+    findings.push({ status, severity });
+  }
+  if (Object.keys(actual).some(key => actual[key] !== counts[key])) return null;
+  if (!exact('## Limitations') || !exact('') || i >= lines.length || lines.slice(i).some(line => !/^-[ ]\S/.test(line))) return null;
+  return findings;
+}
+
+function reportMatchesGate(output, format, failOn, code) {
+  const findings = format === 'json' ? JSON.parse(output).findings : markdownGateFindings(output);
+  if (findings === null) return false;
+  const threshold = GATE_SEVERITIES.indexOf(failOn);
+  const matched = findings.some(finding => finding.status === 'fail' && GATE_SEVERITIES.indexOf(finding.severity) <= threshold);
+  return code === (matched ? 1 : 0);
+}
+
+export async function auditProject({ project, auditor, trust, format = 'markdown', failOn } = {}, options = {}) {
   if (trust !== true) return denied();
-  if (!['markdown', 'json'].includes(format)) return invalid();
+  if (!['markdown', 'json'].includes(format) || (failOn !== undefined && !GATE_SEVERITIES.includes(failOn))) return invalid();
   let root, auditRoot;
   try {
     root = await checkout(project, MARKERS.launch, ['dist/index.html']);
     auditRoot = await checkout(auditor, MARKERS.audit, ['src/cli.mjs']);
   } catch { return invalid(); }
-  const result = await runNode(auditRoot, ['src/cli.mjs', '--file', join(root, 'dist', 'index.html'), '--format', format], options);
+  const gate = failOn !== undefined;
+  const args = ['src/cli.mjs', '--file', join(root, 'dist', 'index.html'), '--format', format];
+  if (gate) args.push('--fail-on', failOn);
+  const result = await runNode(auditRoot, args, options, gate);
   if (result.reason) return failed('Audit', result.reason);
   if (!validReport(result.output, format)) return failed('Audit', 'invalid report envelope');
+  if (gate && !reportMatchesGate(result.output, format, failOn, result.code))
+    return failed('Audit', 'report does not match severity gate outcome');
+  if (gate && result.code === 1)
+    return { code: 1, stdout: result.output, stderr: '', gateFailed: true };
   return { code: 0, stdout: result.output, stderr: '' };
 }
 

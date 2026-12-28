@@ -8,7 +8,7 @@ export const HELP = `Voss CLI ${VERSION}
 Usage:
   node src/cli.mjs init --template <directory> --dest <new-directory>
   node src/cli.mjs check --project <directory> --trust-local-code
-  node src/cli.mjs audit --project <directory> --auditor <directory> [--format markdown|json] --trust-local-code
+  node src/cli.mjs audit --project <directory> --auditor <directory> [--format markdown|json] [--fail-on info|low|medium|high] --trust-local-code
   node src/cli.mjs skills --catalog <directory> --trust-local-code
   node src/cli.mjs --help
   node src/cli.mjs --version
@@ -29,7 +29,8 @@ Trust and safety:
   or publish subprocess output without reviewing it.
 
 Exit codes: 0 = operation completed successfully (an audit may have failed
-observations); 1 = operation failed; 2 = invalid arguments, missing trust,
+observations); 1 = selected audit gate triggered (complete report) or operation
+failed (no report); 2 = invalid arguments, missing trust,
 or invalid/unsafe workflow checkout.
 `;
 
@@ -38,7 +39,7 @@ const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 const COMMANDS = new Map([
   ['init', { required: ['--template', '--dest'], optional: [], trust: false }],
   ['check', { required: ['--project'], optional: [], trust: true }],
-  ['audit', { required: ['--project', '--auditor'], optional: ['--format'], trust: true }],
+  ['audit', { required: ['--project', '--auditor'], optional: ['--format', '--fail-on'], trust: true }],
   ['skills', { required: ['--catalog'], optional: [], trust: true }],
 ]);
 
@@ -77,11 +78,12 @@ export function parseArgs(argv = []) {
   }
   if (spec.required.some(flag => !values.has(flag))) invalid('A required option is missing.');
   if (values.has('--format') && !['markdown', 'json'].includes(values.get('--format'))) invalid('Unsupported audit format.');
+  if (values.has('--fail-on') && !['info', 'low', 'medium', 'high'].includes(values.get('--fail-on'))) invalid('Unsupported audit severity threshold.');
   if (spec.trust && !values.has('--trust-local-code')) invalid('Explicit --trust-local-code is required. Review the code before running it.');
   switch (command) {
     case 'init': return { command, template: values.get('--template'), dest: values.get('--dest') };
     case 'check': return { command, project: values.get('--project'), trust: true };
-    case 'audit': return { command, project: values.get('--project'), auditor: values.get('--auditor'), format: values.get('--format') ?? 'markdown', trust: true };
+    case 'audit': return { command, project: values.get('--project'), auditor: values.get('--auditor'), format: values.get('--format') ?? 'markdown', trust: true, ...(values.has('--fail-on') ? { failOn: values.get('--fail-on') } : {}) };
     case 'skills': return { command, catalog: values.get('--catalog'), trust: true };
     default: invalid('Unknown or missing command.');
   }
@@ -102,6 +104,7 @@ function deliver(result, io) {
   // diagnostics. Preserve the report verbatim, including machine-readable JSON.
   if (result.stdout) io.stdout.write(result.stdout);
   if (result.stderr) io.stderr.write(result.stderr);
+  if (result.code === 1 && result.gateFailed === true && result.stdout) return 1;
   if (result.code !== 0) {
     io.stderr.write('Voss CLI: local operation failed.\n');
     return result.code === 2 ? 2 : 1;
@@ -129,7 +132,7 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
     }
     const { checkProject, auditProject, checkSkills } = await import('./workflow.mjs');
     if (options.command === 'check') return deliver(await checkProject({ project: options.project, trust: options.trust }), io);
-    if (options.command === 'audit') return deliver(await auditProject({ project: options.project, auditor: options.auditor, format: options.format, trust: options.trust }), io);
+    if (options.command === 'audit') return deliver(await auditProject({ project: options.project, auditor: options.auditor, format: options.format, trust: options.trust, failOn: options.failOn }), io);
     return deliver(await checkSkills({ catalog: options.catalog, trust: options.trust }), io);
   } catch {
     // Native and child errors can contain arguments, paths or secret material.
